@@ -273,6 +273,25 @@ def api_贯验列表():
     return jsonify(贯验服.列表())
 
 
+@app.get("/api/贯验/<cid>")
+def api_贯验详情(cid: str):
+    err = _护()
+    if err:
+        return err
+    row = 贯验服.详情(cid)
+    if not row:
+        return jsonify({"错误": "不存在"}), 404
+    return jsonify(row)
+
+
+@app.get("/api/硬度水位")
+def api_硬度水位():
+    err = _护()
+    if err:
+        return err
+    return jsonify(统计服.硬度水位())
+
+
 @app.post("/api/贯验")
 def api_贯验提交():
     err = _护()
@@ -343,6 +362,17 @@ def api_夹具峰值():
     if err:
         return err
     return jsonify(夹具服.造峰值不足())
+
+
+@app.post("/api/夹具/小数硬度贯验")
+def api_夹具小数硬度():
+    err = _护()
+    if err:
+        return err
+    try:
+        return jsonify(夹具服.造小数硬度贯验())
+    except ValueError as exc:
+        return jsonify({"错误": str(exc)}), 400
 
 
 

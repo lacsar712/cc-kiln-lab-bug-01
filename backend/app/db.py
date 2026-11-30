@@ -15,6 +15,7 @@ def 连接() -> sqlite3.Connection:
     conn = sqlite3.connect(库路径)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -78,6 +79,16 @@ CREATE TABLE IF NOT EXISTS 出窑检 (
   备注 TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (入窑编号) REFERENCES 入窑批(编号)
 );
+CREATE TABLE IF NOT EXISTS 贯验快照 (
+  编号 TEXT PRIMARY KEY,
+  入窑编号 TEXT NOT NULL UNIQUE,
+  硬度 REAL NOT NULL,
+  色差 REAL NOT NULL,
+  硬度门槛 REAL NOT NULL,
+  精度签 TEXT NOT NULL DEFAULT 'kiln-bug-01-硬度小数截断',
+  检于 TEXT NOT NULL,
+  FOREIGN KEY (入窑编号) REFERENCES 入窑批(编号)
+);
 CREATE TABLE IF NOT EXISTS 窑规 (
   键 TEXT PRIMARY KEY,
   值 TEXT NOT NULL,
@@ -90,6 +101,7 @@ CREATE TABLE IF NOT EXISTS 操作痕 (
   详情 TEXT NOT NULL,
   发生于 TEXT NOT NULL
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_出窑检_入窑 ON 出窑检(入窑编号);
 """
 
 

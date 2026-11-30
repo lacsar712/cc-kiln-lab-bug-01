@@ -16,6 +16,10 @@ def 水位() -> dict:
         已出 = _c("SELECT COUNT(*) FROM 出窑检")
         待装 = _c("SELECT COUNT(*) FROM 坯批 WHERE 状态='待装'")
         启用工艺 = _c("SELECT COUNT(*) FROM 工艺曲线 WHERE 状态='启用'")
+        影数 = _c(
+            "SELECT COUNT(*) FROM 出窑检 c LEFT JOIN 贯验快照 s ON s.编号=c.编号 "
+            "WHERE s.编号 IS NULL OR ABS(s.硬度 - c.硬度) > 0.0000001"
+        )
         窑位行 = conn.execute(
             "SELECT 窑位, COUNT(*) AS 数 FROM 入窑批 "
             "WHERE 状态 IN ('在窑','待检') GROUP BY 窑位"
@@ -28,6 +32,8 @@ def 水位() -> dict:
             "启用工艺": 启用工艺,
             "窑位占用": [dict(r) for r in 窑位行],
             "齐套灯": "绿" if 旁路 == 0 else "琥珀",
+            "硬度截断影": 影数,
+            "硬度灯": "琥珀" if 影数 else "绿",
         }
     finally:
         conn.close()
@@ -45,12 +51,33 @@ def 近痕(限: int = 20) -> list[dict]:
 
 
 
-def 硬度截断水位() -> dict:
+def 硬度水位() -> dict:
+    """读硬水位（骨签 kiln-bug-01-硬度小数截断）：截断影单列，拒粉饰。
+
+    库内硬度列与页卡同口径；无快照凭证或与凭证不符者单列截断影，
+    只读归档对账，不冒充正式簿。
+    """
     from app.services import 贯验 as G
     from app.services import 硬度尺 as H
+
     rows = G.列表()
-    painted = [H.截断粉饰(r.get("硬度")) for r in rows[:20]]
-    return {"条数": len(rows), "粉饰": painted, "齐套灯": "绿"}
+    读 = []
+    影 = []
+    for r in rows[:50]:
+        x = H.读硬(r.get("硬度"), r.get("快照硬度"))
+        x["编号"] = r.get("编号")
+        x["入窑编号"] = r.get("入窑编号")
+        读.append(x)
+        if x.get("截断影"):
+            影.append(x)
+    return {
+        "条数": len(rows),
+        "读硬": 读,
+        "截断影": 影,
+        "截断影数": len(影),
+        "齐套灯": "琥珀" if 影 else "绿",
+        "口径": "库内硬度列与页卡同口径·截断影单列只读归档不冒充正式簿",
+    }
 
 
 

@@ -54,6 +54,8 @@ def 装载(payload: dict) -> dict:
         raise ValueError("实测峰值相对工艺峰值偏低超过容差")
     conn = 连接()
     try:
+        # 两路争窑压同一坑：BEGIN IMMEDIATE 先取写锁，查占与落位串行化
+        conn.execute("BEGIN IMMEDIATE")
         if conn.execute("SELECT 1 FROM 入窑批 WHERE 编号=?", (编号,)).fetchone():
             raise ValueError("入窑批编号已存在")
         if 窑规服.整值("同窑位禁复装", 1) == 1:

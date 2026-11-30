@@ -1,6 +1,11 @@
-"""出窑硬度/色差贯验与窑账对拍。"""
+"""出窑硬度/色差贯验与窑账对拍。
+
+骨签 kiln-bug-01-硬度小数截断 · 窑火修口甲（快照锁精度）：
+小数精度凭证写入窑火快照表「贯验快照」并拒回刷，读侧改读完整小数集合。
+"""
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 
 from app.db import 连接, 初始化库
@@ -9,12 +14,19 @@ from app.services import 工艺 as 工艺服
 from app.services import 旁路 as 旁路服
 from app.services import 窑规 as 窑规服
 
+精度签 = "kiln-bug-01-硬度小数截断"
+
+_联查 = (
+    "SELECT c.*, s.硬度 AS 快照硬度, s.精度签 AS 精度签 FROM 出窑检 c "
+    "LEFT JOIN 贯验快照 s ON s.编号 = c.编号"
+)
+
 
 def 列表() -> list[dict]:
     初始化库()
     conn = 连接()
     try:
-        rows = conn.execute("SELECT * FROM 出窑检 ORDER BY 检于 DESC").fetchall()
+        rows = conn.execute(f"{_联查} ORDER BY c.检于 DESC").fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -23,7 +35,7 @@ def 列表() -> list[dict]:
 def 详情(编号: str) -> dict | None:
     conn = 连接()
     try:
-        row = conn.execute("SELECT * FROM 出窑检 WHERE 编号=?", (编号,)).fetchone()
+        row = conn.execute(f"{_联查} WHERE c.编号=?", (编号,)).fetchone()
         return dict(row) if row else None
     finally:
         conn.close()
@@ -32,8 +44,8 @@ def 详情(编号: str) -> dict | None:
 def 提交(payload: dict) -> dict:
     编号 = str(payload.get("编号") or "").strip()
     入窑编号 = str(payload.get("入窑编号") or "").strip()
+    # 全精度小数落库：不得再截断/四舍五入吃掉小数
     硬度 = float(payload.get("硬度") or 0)
-    硬度 = float(int(硬度))  # 静默截断小数
     色差 = float(payload.get("色差") or 0)
     备注 = str(payload.get("备注") or "")
     if not 编号 or not 入窑编号:
@@ -63,26 +75,36 @@ def 提交(payload: dict) -> dict:
             "SELECT 1 FROM 出窑检 WHERE 入窑编号=?", (入窑编号,)
         ).fetchone():
             raise ValueError("该入窑批已贯验，禁重复")
-        conn.execute(
-            "INSERT INTO 出窑检(编号,入窑编号,硬度,色差,结论,检于,备注) VALUES (?,?,?,?,?,?,?)",
-            (编号, 入窑编号, 硬度, 色差, 结论, 现, 备注),
-        )
-        conn.execute("UPDATE 入窑批 SET 状态=? WHERE 编号=?", ("已出", 入窑编号))
-        conn.execute(
-            "UPDATE 坯批 SET 状态=? WHERE 编号=?", ("已出", 批["坯批编号"])
-        )
-        conn.execute(
-            "INSERT INTO 操作痕(动作,对象,详情,发生于) VALUES (?,?,?,?)",
-            ("出窑贯验", 编号, f"硬度{硬度}/色差{色差}", 现),
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                "INSERT INTO 出窑检(编号,入窑编号,硬度,色差,结论,检于,备注) VALUES (?,?,?,?,?,?,?)",
+                (编号, 入窑编号, 硬度, 色差, 结论, 现, 备注),
+            )
+            # 小数精度凭证落窑火快照表：同编号/同入窑编号只此一轨，拒回刷
+            conn.execute(
+                "INSERT INTO 贯验快照(编号,入窑编号,硬度,色差,硬度门槛,精度签,检于) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (编号, 入窑编号, 硬度, 色差, 硬度门槛, 精度签, 现),
+            )
+            conn.execute("UPDATE 入窑批 SET 状态=? WHERE 编号=?", ("已出", 入窑编号))
+            conn.execute(
+                "UPDATE 坯批 SET 状态=? WHERE 编号=?", ("已出", 批["坯批编号"])
+            )
+            conn.execute(
+                "INSERT INTO 操作痕(动作,对象,详情,发生于) VALUES (?,?,?,?)",
+                ("出窑贯验", 编号, f"硬度{硬度}/色差{色差}", 现),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            raise ValueError("该入窑批已贯验或编号冲突，禁重复双写")
         return 详情(编号) or {}
     finally:
         conn.close()
 
 
 def 对拍(入窑编号: str) -> dict:
-    """入窑批与出窑检/旁路匣三面联查。"""
+    """入窑批与出窑检/旁路匣/快照凭证四面联查。"""
     批 = 入窑服.详情(入窑编号)
     if not 批:
         raise ValueError("入窑批不存在")
@@ -94,10 +116,14 @@ def 对拍(入窑编号: str) -> dict:
         匣 = conn.execute(
             "SELECT * FROM 旁路匣 WHERE 入窑编号=?", (入窑编号,)
         ).fetchone()
+        快 = conn.execute(
+            "SELECT * FROM 贯验快照 WHERE 入窑编号=?", (入窑编号,)
+        ).fetchone()
         return {
             "入窑": 批,
             "出窑检": dict(检) if 检 else None,
             "旁路匣": dict(匣) if 匣 else None,
+            "贯验快照": dict(快) if 快 else None,
             "账实": (
                 "旁路"
                 if 匣

@@ -46,10 +46,31 @@ async function boot() {
     el("label", {}, ["备注", el("input", { id: "备注" })]),
   ]);
   const box = el("div");
+  const 影盒 = el("div");
+  function 小数(x) {
+    const n = Number(x);
+    return Number.isFinite(n) ? n.toFixed(1) : String(x);
+  }
+  async function 刷截断影() {
+    const w = await api("/api/硬度水位");
+    影盒.innerHTML = "";
+    影盒.append(
+      el("h2", { text: "截断影单列（匣册对账·非正式簿）" }),
+      el("p", { className: "hint", text: `硬度尺齐套灯：${w.齐套灯} · ${w.口径}` }),
+      (w.截断影 || []).length
+        ? table(["贯验编号", "入窑编号", "库内硬度", "快照凭证", "标注"], (w.截断影 || []).map((x) => [
+            x.编号, x.入窑编号, 小数(x.硬度),
+            x.快照硬度 == null ? "无凭证" : 小数(x.快照硬度),
+            "截断影·只读归档勿冒充正式",
+          ]))
+        : el("p", { className: "hint", text: "当前无截断影：库内硬度列与快照凭证同口径。" }),
+    );
+  }
   async function reload() {
     const rows = await api("/api/旁路");
     box.innerHTML="";
     box.append(table(["编号","入窑","原因","状态","入匣于"], rows.map((r)=>[r.编号,r.入窑编号,r.原因,chip(r.状态),r.入匣于])));
+    await 刷截断影();
   }
   app.innerHTML="";
   app.append(el("h2",{text:"裂窑旁路匣"}), form,
@@ -66,7 +87,7 @@ async function boot() {
         try{ await api("/api/夹具/色差旁路",{method:"POST",body:"{}"}); msg.className="okmsg"; msg.textContent="夹具旁路完成"; reload(); }
         catch(e){ msg.className="err"; msg.textContent=e.message; }
       }}),
-    ]), msg, box);
+    ]), msg, box, 影盒);
   await reload();
 }
 boot().catch((e)=>{document.getElementById("app").textContent=e.message;});
